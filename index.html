@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WorkOUTGame - Motion Dodge</title>
+
+    <!-- TensorFlow.js & MoveNet from CDN (Version Pinned) -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.2.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.3"></script>
+
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+
+    <!-- Game Container -->
+    <div id="game-container">
+
+        <!-- Camera Feed (Mirrored) -->
+        <video id="video" autoplay playsinline></video>
+
+        <!-- Game Canvas -->
+        <canvas id="game"></canvas>
+
+        <!-- Visual Guide (Center Line & Zones) -->
+        <div id="centerLine"></div>
+        <div class="zone" id="left-zone"></div>
+        <div class="zone" id="right-zone"></div>
+
+        <!-- UI Overlay -->
+        <div id="ui-overlay">
+            <div id="header" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+
+                <div style="display: flex; align-items: center; gap: 20px;">
+                    <h1 id="title" style="margin: 0;">WorkOUTGame 🏃‍♂️</h1>
+                    <!-- Controls moved to top next to title -->
+                    <div id="controls" style="display: none; align-items: center; gap: 10px;">
+                        <button id="btn-back-to-title" class="icon-btn" title="タイトルにもどる">🚪</button>
+                        <button id="fullscreen-btn" class="icon-btn" title="フルスクリーン">🔲</button>
+                    </div>
+                </div>
+
+                <div class="header-info">
+                    <!-- Game A Info -->
+                    <div id="timer-display" style="display:none;">TIME: <span id="timer-value">30.0</span>s</div>
+                    <!-- Game B Info -->
+                    <div id="collected-letters" style="display:none;">
+                        <!-- Render collected letters here -->
+                    </div>
+                    <!-- General Info -->
+                    <div style="display: flex; align-items: center; gap: 15px;">
+                        <div>
+                            <div id="player-turn-display"
+                                style="display:none; font-size: 1.2rem; margin-bottom: 5px; color: #FFEB3B; font-weight:bold;">
+                                プレイヤー: <span id="current-player-name">---</span></div>
+                            <div id="score-display" style="display:none;">SCORE: <span id="score-value">0</span></div>
+                        </div>
+                        <img id="player-icon-display"
+                            style="display:none; width: 60px; height: 60px; border-radius: 50%; object-fit: cover; box-shadow: 0 4px 8px rgba(0,0,0,0.5); border: 2px solid #fff;"
+                            src="" alt="Player Icon">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Practice Mode quit button -->
+            <button id="btn-quit-practice" class="action-btn"
+                style="display:none; position:absolute; top:80px; right:20px; font-size: 1.8rem; background: #E91E63; padding: 15px 30px; z-index: 9999; box-shadow: 0 4px 10px rgba(0,0,0,0.5); pointer-events: auto;">やめる</button>
+
+            <!-- Upcoming Player Queue -->
+            <div id="player-queue-container"
+                style="display:none; position:absolute; top:80px; left:20px; text-align:left; background: rgba(0,0,0,0.5); padding: 10px; border-radius: 8px; max-height: 60vh; overflow-y: auto;">
+                <h3 style="font-size: 1rem; color:#FF9800; margin-bottom:10px;">順番まち</h3>
+                <div id="player-queue-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+            </div>
+        </div>
+
+        <!-- Title Screen -->
+        <div id="title-screen" class="screen active">
+            <h2>カメラの前で手をあげよう！</h2>
+            <button id="btn-settings" class="action-btn"
+                style="margin-top: 20px; font-size: 1.5rem; padding: 15px 40px;">はじめる</button>
+        </div>
+
+        <!-- Settings Screen 1 (Players) -->
+        <div id="settings-screen-1" class="screen">
+            <h2>参加プレイヤー設定 👥</h2>
+            <div class="settings-grid" style="grid-template-columns: 1fr; gap: 10px;">
+                <div class="setting-item">
+                    <label>ゲームに参加する人数 (1〜8人)</label>
+                    <select id="player-count-select" style="padding: 10px; font-size: 1.2rem; width: 100%;">
+                        <option value="1" selected>1人</option>
+                        <option value="2">2人</option>
+                        <option value="3">3人</option>
+                        <option value="4">4人</option>
+                        <option value="5">5人</option>
+                        <option value="6">6人</option>
+                        <option value="7">7人</option>
+                        <option value="8">8人</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="players-container"
+                style="max-height: 40vh; overflow-y: auto; margin-top: 15px; padding: 10px; border: 1px solid #ccc; border-radius: 8px;">
+                <!-- Player forms will be injected here via JS -->
+            </div>
+
+            <div class="button-group" style="margin-top: 20px;">
+                <button id="btn-back-from-s1" class="action-btn ghost-btn">タイトルへ</button>
+                <button id="btn-next-to-s2" class="action-btn">次へ (ルールの設定)</button>
+            </div>
+        </div>
+
+        <!-- Settings Screen 2 (Game Rules) -->
+        <div id="settings-screen-2" class="screen">
+            <h2>ゲームルール設定 ⚙️</h2>
+            <div class="settings-grid">
+                <div class="setting-item">
+                    <label>🧱 障害物の画像</label>
+                    <input type="file" id="obstacle-img-input" accept="image/*">
+                    <button id="clear-obstacle-img">クリア</button>
+                </div>
+                <div class="setting-item">
+                    <label>🎵 ゲームAのBGM</label>
+                    <input type="file" id="bgma-input" accept="audio/*">
+                    <button id="clear-bgma">初期設定にもどす</button>
+                </div>
+                <div class="setting-item">
+                    <label>🎵 ゲームBのBGM</label>
+                    <input type="file" id="bgmb-input" accept="audio/*">
+                    <button id="clear-bgmb">初期設定にもどす</button>
+                </div>
+                <div class="setting-item" id="game-b-settings">
+                    <label>🔡 ゲームB 集める文字 (カンマ区切り5つ)</label>
+                    <input type="text" id="target-letters-input" value="と,よ,か,わ,★"
+                        style="width: 100%; padding: 5px; font-size: 1.2rem;">
+                </div>
+            </div>
+            <div style="margin-top: 30px; padding-top: 20px; border-top: 2px dashed #ccc;">
+                <h3 style="margin-bottom: 15px;">遊ぶゲームをえらんでスタート！</h3>
+                <div class="button-group" style="margin-bottom: 10px;">
+                    <button id="btn-mode-a" class="action-btn">ゲームA（サバイバル）</button>
+                    <button id="btn-mode-b" class="action-btn"
+                        style="background: linear-gradient(135deg, #00BCD4, #2196F3);">ゲームB（文字集め）</button>
+                </div>
+                <div class="button-group">
+                    <button id="btn-mode-c" class="action-btn"
+                        style="background: linear-gradient(135deg, #E91E63, #C2185B);">ゲームC（ハート集め）</button>
+                    <button id="btn-mode-p" class="action-btn"
+                        style="background: linear-gradient(135deg, #9C27B0, #7B1FA2);">れんしゅう</button>
+                </div>
+            </div>
+            <div class="button-group" style="margin-top: 20px;">
+                <button id="btn-back-to-s1" class="action-btn ghost-btn">もどる</button>
+            </div>
+        </div>
+
+        <!-- Loading Model Screen -->
+        <div id="loading-screen" class="screen">
+            <h2>カメラとAIをじゅんび中...</h2>
+            <p>このまま少しお待ちください</p>
+            <div class="spinner"></div>
+        </div>
+
+        <!-- Game Over / Clear Screen -->
+        <div id="result-screen" class="screen">
+            <h2 id="result-title">ゲームオーバー 💦</h2>
+            <p id="result-message">最終スコア: <span id="final-score">0</span></p>
+
+            <div id="next-player-section" style="display:none; margin-top: 20px;">
+                <p style="font-size: 1.2rem; margin-bottom: 10px;">次は <span id="next-player-name"
+                        style="color:#00BCD4; font-weight:bold;">---</span> さんの番です！</p>
+                <button id="btn-next-turn" class="action-btn"
+                    style="background: linear-gradient(135deg, #FF9800, #F44336);">次のプレイヤーへ交代</button>
+            </div>
+
+            <div id="final-results-section" style="display:none; margin-top: 20px;">
+                <h3 style="color:#FFEB3B;">🏆 全員のプレイが終了しました！ 🏆</h3>
+                <div id="ranking-container"
+                    style="text-align: left; max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.5); padding: 10px; border-radius: 8px; margin-top:10px;">
+                    <!-- Rankings injected here -->
+                </div>
+            </div>
+
+            <button id="restart-btn" class="action-btn ghost-btn" style="margin-top: 15px;">タイトルにもどる</button>
+        </div>
+    </div>
+
+    <script src="js/script.js"></script>
+</body>
+
+</html>
